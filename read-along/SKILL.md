@@ -87,6 +87,7 @@ See `reference/spoken-math.md` for worked examples.
   - `speech` maps an exact visible sentence to a spoken form, for text you can't give a `data-say`.
   - `title` sets the MP3 title.
   - `recheck` (`changed` by default, or `all` / `none`) and `spot_checks` (12) control how many lines are re-heard out of the finished MP3.
+  - `by_section: true` builds one audio file per section (see "One audio file per section").
   - `mp3_quality` is the LAME `-q` setting. The default 2 encodes a 2-hour file in about a minute; 0 is about 3× slower, with the same size and timing and no audible gain for speech.
 
 Clips and transcripts are cached in `~/.cache/read-along/<slug>/`, so only changed lines are ever voiced or transcribed again.
@@ -110,6 +111,7 @@ $PY tools/readalong.py CONFIG strip      # take the player off the page again
 | `--recheck all` | Re-hears every line. Use it for a first render or after changing pauses. |
 | `--recheck none` | Re-hears nothing. Changed lines then have no MP3 transcript until the next render. |
 | `--spot N` | Changes the number of spot checks. |
+| `--remaster` | `by_section` only: measure the gain again and rebuild every section. |
 | `--no-verify` | No Whisper or Nova at all: a quick draft MP3. |
 | `--preview 40-60,75` or `--preview "some text"` | Only those lines (numbers as in `status`/`report.json`) go into `preview.mp3`, in seconds, so you can listen to a fix. The real MP3, timeline and report don't change. |
 
@@ -119,6 +121,16 @@ $PY tools/readalong.py CONFIG strip      # take the player off the page again
   - If both recognizers wrote a homophone, it's a false alarm; publish with `--force`. Examples: "Cramer" heard as "Kramer", "there's" for "there is".
   - Anything else means the voice said it wrong: reword the `data-say`, run `voice`, check it with `render --preview "…"`, then `render`.
 - **Timing (a 160-minute, 1,342-line guide on an M-series Mac):** `voice` takes 1–2 s per new line. `render` takes about 2 minutes: around 60 s is the MP3 encode, and the rest is mastering, true-peak checks and the network calls for changed lines. A render that re-hears every line (`--recheck all`) takes 20–30 minutes, so run that one in the background.
+
+### One audio file per section
+
+With `"by_section": true`, `render` makes one headerless MP3 per section (the lines inside one `section` element) and joins them without re-encoding. After a change, only the sections whose lines or pauses changed are built again; the others are reused as they are.
+
+- The files are in `~/.cache/read-along/<slug>/sections/`, named by a hash of their clips, pauses and sound settings. `status` lists the sections still to build, and `report.json` lists every section with its length and `built_now`.
+- The loudness gain is measured once over the whole narration and kept in `sections/sound.json`, so an unchanged section keeps its exact sound. `render --remaster` measures again and rebuilds every section; the report says when that is needed.
+- Every section's start is found in the joined MP3 by matching its first clip, so highlighting stays exact (`join_drift_ms` in the report).
+- The result is the same `notes.mp3`, `timeline.json` and `report.json`, so `publish` works as before.
+- A full first build of a 143-minute guide (14 sections, voices cached) took about a minute.
 
 ## 6. Check it in a browser
 

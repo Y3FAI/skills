@@ -73,6 +73,7 @@ DEFAULTS = {
     "letter_a": True,                   # say a lone capital A as the letter, not the article "uh"
     "verify": "auto",                   # "cloudflare", "none", or "auto" (cloudflare when an account is set)
     "recheck": "changed",               # MP3 re-hearing: "changed" (new/changed lines + spot checks), "all", "none"
+    "by_section": False,                # true: one audio file per section, joined; a change rebuilds only its section
     "spot_checks": 12,                  # unchanged lines re-heard out of the MP3 to confirm the timing still holds
     "mp3_quality": 2,                   # LAME -q: 2 = near-best (a 2-hour file in ~1 min); 0 = ~3x slower, same size
     "cloudflare_account": None,         # or env CLOUDFLARE_ACCOUNT_ID
@@ -818,6 +819,284 @@ def render_preview(spec: str, lines: list[dict], trimmed: list[array.array], com
     return 0
 
 
+def clip_problems(lines: list[dict], stats: list[dict], median_rms: float) -> list[str]:
+    problems = []
+    for line, st in zip(lines, stats):
+        why = []
+        if st["clipped"]:
+            why.append(f"{st['clipped']} clipped samples")
+        if st["max_gap_ms"] > 900:
+            why.append(f"{st['max_gap_ms']} ms gap inside the line")
+        if len(line["text"]) >= 25 and not 9 <= st["chars_per_s"] <= 24:
+            why.append(f"{st['chars_per_s']} chars/s")
+        if abs(st["rms_db"] - median_rms) > 5:
+            why.append(f"level {st['rms_db']} dB vs median {median_rms}")
+        if why:
+            problems.append(f"line {line['i']} ({', '.join(why)}): {line['text']!r}")
+    return problems
+
+
+def mean_match(results: list[dict]) -> float | None:
+    got = [x["match"] for x in results if x.get("match") is not None]
+    return round(sum(got) / len(got), 3) if got else None
+
+
+def rehear(args: argparse.Namespace, lines: list[dict], timeline: list[dict], decoded: array.array,
+           verify: bool, recheck: str) -> tuple[list[dict], list[str]]:
+    """Transcripts of the lines as they sound in the finished MP3.
+
+    Re-hearing every line out of a 2-hour MP3 is most of a render. By default only lines whose clip is new or
+    changed are re-heard, plus evenly spaced spot checks that would catch any timing drift; the rest keep their
+    transcript from the last render (scored again with today's matcher)."""
+    if recheck == "none":   # nothing re-heard now: unchanged lines keep the last transcript, changed ones have none yet
+        old = previous_mp3_results() if verify else {}
+        return [rescore(old[clip_path(line["text"]).name], line, "MP3")[0]
+                if clip_path(line["text"]).name in old else {"heard": None, "match": None} for line in lines], []
+    old = previous_mp3_results() if recheck == "changed" else {}
+    fresh = [n for n, line in enumerate(lines) if clip_path(line["text"]).name not in old]
+    rest = [n for n in range(len(lines)) if clip_path(lines[n]["text"]).name in old]
+    spot = CFG["spot_checks"] if args.spot is None else args.spot
+    spots = {rest[round(k * (len(rest) - 1) / max(1, spot - 1))] for k in range(min(spot, len(rest)))}
+    todo = sorted(set(fresh) | spots)
+    print(f"re-hearing {len(todo)} of {len(lines)} lines out of the finished MP3 "
+          f"({len(fresh)} new or changed, {len(todo) - len(fresh)} spot checks)...", flush=True)
+    slices = [decoded[SR * timeline[n]["t0"] // 1000: SR * timeline[n]["t1"] // 1000] for n in todo]
+    results, issues = hear(slices, [lines[n] for n in todo], "MP3")
+    reheard: list = [None] * len(lines)
+    for n, x in zip(todo, results):
+        reheard[n] = x
+    for n, line in enumerate(lines):
+        if reheard[n] is None:
+            reheard[n], issue = rescore(old[clip_path(line["text"]).name], line, "MP3")
+            if issue:
+                issues.append(issue)
+    return reheard, sorted(issues, key=lambda p: int(re.search(r"line (\d+)", p).group(1)))
+
+
+# ---- one audio file per section, joined ----------------------------------------
+# "by_section": true. Every section (a run of lines with the same section number) is mastered and encoded to its own
+# headerless CBR MP3 and cached by what it is made of: its clips, pauses and the sound settings. The final MP3 is the
+# section files joined without re-encoding, so a change costs its own section only. The gain and the edge compensation
+# are measured once over the whole narration and kept in sections/sound.json (render --remaster measures again).
+FRAME = 576   # samples in one MPEG-2 Layer III frame (24 kHz)
+
+
+def section_groups(lines: list[dict]) -> list[list[dict]]:
+    groups: list[list[dict]] = []
+    for line in lines:
+        if not groups or groups[-1][0]["section"] != line["section"]:
+            groups.append([])
+        groups[-1].append(line)
+    return groups
+
+
+def sound_signature() -> str:
+    return f"{MODEL}|{CFG['voice']}|{SR}|{KEEP_LEAD_MS}|{KEEP_TAIL_MS}|{TARGET_LUFS}|{LIMITER_DB}|{MP3_BITRATE}|{CFG['mp3_quality']}"
+
+
+def load_sound() -> dict | None:
+    try:
+        sound = json.loads((WORK / "sections" / "sound.json").read_text())
+    except (OSError, ValueError):
+        return None
+    return sound if sound.get("signature") == sound_signature() else None
+
+
+def section_key(group: list[dict], sound: dict) -> str | None:
+    """Name of the section's audio: changes when a clip, a pause or the sound settings change. None: a clip is missing."""
+    h = hashlib.sha256(json.dumps([sound["signature"], sound["gain_db"], sound["comp_ms"]]).encode())
+    for line in group:
+        clip = clip_path(line["text"])
+        if not clip.exists():
+            return None
+        h.update(clip.name.encode() + hashlib.sha256(clip.read_bytes()).digest() + str(line["pause"]).encode())
+    return h.hexdigest()[:16]
+
+
+def measure_sound(lines: list[dict]) -> dict:
+    """Gain and edge compensation over the whole narration, kept for every later section."""
+    clips = [array.array("h", synth(line["text"])) for line in lines]
+    stats = [analyse(c, line["text"]) for c, line in zip(clips, lines)]
+    good = [st for st in stats if not st["silent"]]
+    leads, tails, rms = (sorted(st[k] for st in good) for k in ("lead_ms", "tail_ms", "rms_db"))
+    natural = leads[len(leads) // 2] + tails[len(tails) // 2]
+    comp_ms = natural - KEEP_LEAD_MS - KEEP_TAIL_MS
+    program = array.array("h")
+    for line, c, st in zip(lines, clips, stats):
+        if not st["silent"]:
+            program.extend(normalise_edges(c, st))
+            program.extend(array.array("h", bytes(2 * (SR * (line["pause"] + comp_ms) // 1000))))
+    whole = WORK / "assembled.wav"
+    whole.write_bytes(wav_bytes(program))
+    before = ebur128(whole, peak=False)
+    sound = {"signature": sound_signature(), "gain_db": round(TARGET_LUFS - before["lufs"], 2), "comp_ms": comp_ms,
+             "natural_ms": natural, "median_rms_db": rms[len(rms) // 2], "loudness_before": before}
+    (WORK / "sections" / "sound.json").write_text(json.dumps(sound, indent=1))
+    return sound
+
+
+def build_section(group: list[dict], key: str, sound: dict) -> None:
+    """One section: its clips and pauses → limiter → headerless CBR MP3 + what it holds, cached under its key."""
+    folder = WORK / "sections"
+    clips = [array.array("h", synth(line["text"])) for line in group]
+    stats = [analyse(c, line["text"]) for c, line in zip(clips, group)]
+    program, spans = array.array("h"), []
+    for line, c, st in zip(group, clips, stats):
+        clip = normalise_edges(c, st)
+        spans.append([len(program), len(program) + len(clip)])
+        program.extend(clip)
+        program.extend(array.array("h", bytes(2 * (SR * (line["pause"] + sound["comp_ms"]) // 1000))))
+    plain, mastered, mp3 = folder / f"{key}.wav", folder / f"{key}.f32.wav", folder / f"{key}.mp3"
+    plain.write_bytes(wav_bytes(program))
+    limit = 10 ** (LIMITER_DB / 20)
+    chain = f"volume={sound['gain_db']}dB,alimiter=limit={limit:.4f}:attack=5:release=60:level=0:latency=1"
+    ffmpeg("-i", str(plain), "-af", chain, "-ar", str(SR), "-ac", "1", "-c:a", "pcm_f32le", str(mastered))
+    trim = 0.0
+    for _ in range(4):
+        ffmpeg("-i", str(mastered), "-af", f"volume={trim}dB", "-ar", str(SR), "-ac", "1", "-c:a", "libmp3lame",
+               "-b:a", MP3_BITRATE, "-compression_level", str(CFG["mp3_quality"]),
+               "-write_xing", "0", "-id3v2_version", "0", "-write_id3v1", "0", str(mp3))
+        after = ebur128(mp3)
+        if after["true_peak_db"] <= PEAK_CEILING_DB:
+            break
+        trim = round(trim + PEAK_CEILING_DB - after["true_peak_db"] - 0.1, 2)
+    f32 = [subprocess.run(["ffmpeg", "-v", "error", "-i", str(p), *a, "-f", "f32le", "-"], capture_output=True).stdout
+           for p, a in ((plain, ["-af", f"volume={sound['gain_db']}dB"]), (mastered, []))]
+    voiced, touched = limiter_windows(*f32)
+    probe = subprocess.run(["ffprobe", "-v", "error", "-count_packets", "-show_entries", "stream=nb_read_packets",
+                            "-of", "csv=p=0", str(mp3)], capture_output=True, text=True).stdout
+    (folder / f"{key}.json").write_text(json.dumps({
+        "spans": spans, "samples": len(program), "frames": int(probe.strip().strip(",")), "trim_db": trim,
+        "loudness": after, "limiter": [voiced, touched],
+        "stats": [{k: v for k, v in st.items() if k not in ("on", "off")} for st in stats]}))
+    plain.unlink()
+    mastered.unlink()
+
+
+def find_start(decoded: "np.ndarray", clip: array.array, expected: int, reach: int = 4000) -> int:
+    """Where this clip really begins in the finished MP3 (searched around the expected sample)."""
+    ref = np.frombuffer(clip, dtype=np.int16).astype(np.float64)[: 2 * SR]
+    a = max(0, expected - reach)
+    window = decoded[a: expected + reach + len(ref)].astype(np.float64)
+    return a + int(np.argmax(np.correlate(window, ref, mode="valid")))
+
+
+def render_sections(args: argparse.Namespace, lines: list[dict], started: float) -> int:
+    if np is None:
+        raise SystemExit("error: by_section needs numpy (use the skill's venv)")
+    folder = WORK / "sections"
+    folder.mkdir(parents=True, exist_ok=True)
+    sound = None if args.remaster else load_sound()
+    if sound is None:
+        print(f"measuring the sound of all {len(lines)} lines (once)...", flush=True)
+        sound = measure_sound(lines)
+    groups = section_groups(lines)
+    keys = [section_key(g, sound) for g in groups]
+    if None in keys:
+        raise SystemExit("error: some lines have no clip; run `voice` first")
+    cached = [(folder / f"{k}.mp3").exists() and (folder / f"{k}.json").exists() for k in keys]
+    todo = [n for n, hit in enumerate(cached) if not hit]
+    verify = verifying() and not args.no_verify
+    recheck = (args.recheck or CFG["recheck"]) if verify else "none"
+    problems: list[str] = []
+
+    # 1) Ear check of the clips: transcripts are cached by audio, so only new clips go over the network.
+    trimmed = []
+    for line in lines:
+        c = array.array("h", synth(line["text"]))
+        st = analyse(c, line["text"])
+        if st["silent"]:
+            print(f"line {line['i']} is silent: {line['text']!r}", file=sys.stderr)
+            return 1
+        trimmed.append(normalise_edges(c, st))
+    if verify and (recheck != "none" or any(not stt_path(c).exists() for c in trimmed)):
+        cf_account(), cf_token()
+    if verify:
+        print("verifying every clip with Whisper (Nova-3 second opinion)...", flush=True)
+        heard, issues = hear(trimmed, lines, "clip")
+        problems += issues
+    else:
+        heard = [{"heard": None, "match": None} for _ in lines]
+
+    # 2) Build the sections that changed, and join all of them without re-encoding.
+    print(f"building {len(todo)} of {len(groups)} sections"
+          + (": " + ", ".join(str(groups[n][0]["section"]) for n in todo) if todo else "") + "...", flush=True)
+    with ThreadPoolExecutor(4) as pool:
+        list(pool.map(lambda n: build_section(groups[n], keys[n], sound), todo))
+    info = [json.loads((folder / f"{k}.json").read_text()) for k in keys]
+    joined, mp3 = WORK / "joined.mp3", WORK / "notes.mp3"
+    joined.write_bytes(b"".join((folder / f"{k}.mp3").read_bytes() for k in keys))
+    ffmpeg("-f", "mp3", "-i", str(joined), "-c", "copy", "-id3v2_version", "3", "-metadata", f"title={page_title()}",
+           "-metadata", f"album={CFG['album']}", "-metadata", f"artist={CFG['artist']}", str(mp3))
+    raw = subprocess.run(["ffmpeg", "-v", "error", "-i", str(mp3), "-f", "s16le", "-ac", "1", "-ar", str(SR), "-"],
+                         capture_output=True).stdout
+    decoded = array.array("h", raw)
+    wave_np = np.frombuffer(raw, dtype=np.int16)
+
+    # 3) Timeline: each section begins where its first clip is really heard in the joined MP3.
+    timeline, drifts, frames, lag = [], [], 0, None
+    first = 0
+    for g, part in zip(groups, info):
+        expected = frames * FRAME + (lag if lag is not None else 600)
+        start = find_start(wave_np, trimmed[first], expected)
+        if lag is None:
+            lag = start   # the decoder's constant delay, read off the first section
+        else:
+            drifts.append(start - expected)
+        for line, (a, b) in zip(g, part["spans"]):
+            timeline.append({"i": line["i"], "b": line["b"], "s": line["s"], "e": line["e"],
+                             "t0": round((start + a) * 1000 / SR), "t1": round((start + b) * 1000 / SR),
+                             "section": line["section"]})
+        frames += part["frames"]
+        first += len(g)
+    total_ms = round(len(decoded) * 1000 / SR)
+    worst = max((abs(d) for d in drifts), default=0)
+    if worst > SR * 30 // 1000:
+        problems.append(f"a section begins {worst * 1000 // SR} ms away from its expected place in the joined MP3")
+    if abs(len(decoded) - frames * FRAME) > 3 * FRAME:
+        problems.append(f"the joined MP3 holds {len(decoded)} samples, its sections {frames * FRAME}")
+    stats = [st for part in info for st in part["stats"]]
+    problems = clip_problems(lines, stats, sound["median_rms_db"]) + problems
+    for g, part in zip(groups, info):
+        if part["loudness"]["true_peak_db"] > PEAK_CEILING_DB:
+            problems.append(f"section {g[0]['section']}: true peak {part['loudness']['true_peak_db']} dBTP")
+    weight = [part["samples"] for part in info]
+    lufs = 10 * math.log10(sum(w * 10 ** (part["loudness"]["lufs"] / 10) for w, part in zip(weight, info)) / sum(weight))
+    if abs(lufs - TARGET_LUFS) > 1.5:
+        problems.append(f"the narration is now at {lufs:.1f} LUFS; run render --remaster")
+
+    # 4) Hear the new lines, and spot checks, out of the joined MP3.
+    reheard, mp3_issues = rehear(args, lines, timeline, decoded, verify, recheck)
+    problems += mp3_issues
+
+    voiced, touched = (sum(part["limiter"][k] for part in info) for k in (0, 1))
+    words = sum(len(line["text"].split()) for line in lines)
+    speech_ms = sum(t["t1"] - t["t0"] for t in timeline)
+    report = {
+        "voice": f"{MODEL} / {CFG['voice']} ({CFG['tts']})", "verified": verify, "lines": len(lines), "words": words,
+        "duration": f"{total_ms // 60000}:{total_ms // 1000 % 60:02d}", "duration_ms": total_ms, "mp3_ms": total_ms,
+        "mp3_bytes": mp3.stat().st_size, "bitrate": MP3_BITRATE, "words_per_minute": round(words / (speech_ms / 60000)),
+        "silence_share": round(1 - speech_ms / total_ms, 3),
+        "edge_compensation_ms": sound["comp_ms"], "loudness_before": sound["loudness_before"], "gain_db": sound["gain_db"],
+        "limiter_touched_share": round(touched / max(1, voiced), 4),
+        "loudness_after": {"lufs": round(lufs, 1), "true_peak_db": max(p["loudness"]["true_peak_db"] for p in info)},
+        "sections": [{"section": g[0]["section"], "lines": len(g), "seconds": round(p["samples"] / SR), "built_now": n in todo}
+                     for n, (g, p) in enumerate(zip(groups, info))],
+        "join_drift_ms": round(worst * 1000 / SR, 1),
+        "clip_match": {"whisper_mean": mean_match(heard), "second_opinions": sum("nova" in x for x in heard)},
+        "mp3_match": {"whisper_mean": mean_match(reheard), "second_opinions": sum("nova" in x for x in reheard),
+                      "reheard": sum(not x.get("carried") for x in reheard) if recheck != "none" else 0,
+                      "kept_from_last_render": sum(bool(x.get("carried")) for x in reheard)},
+        "render_seconds": round(time.time() - started), "problems": problems,
+    }
+    detail = [{"i": line["i"], "text": line["text"], "clip": h, "mp3": rh, **{k: v for k, v in st.items() if k != "silent"}}
+              for line, h, rh, st in zip(lines, heard, reheard, stats)]
+    (WORK / "timeline.json").write_text(json.dumps({"duration": total_ms, "lines": timeline}))
+    (WORK / "report.json").write_text(json.dumps({**report, "detail": detail}, indent=1, ensure_ascii=False))
+    print(json.dumps(report, indent=1, ensure_ascii=False))
+    return 0
+
+
 def cmd_render(args: argparse.Namespace) -> int:
     started = time.time()
     blocks, lines = plan_lines()
@@ -827,6 +1106,8 @@ def cmd_render(args: argparse.Namespace) -> int:
             print("error:", e, file=sys.stderr)
         return 1
     WORK.mkdir(parents=True, exist_ok=True)
+    if CFG["by_section"] and not args.preview:
+        return render_sections(args, lines, started)
 
     # 1) Voice every line (cached, concurrent).
     print(f"synthesising {len(lines)} lines with {MODEL} ({CFG['voice']}, {CFG['tts']})...", flush=True)
@@ -845,18 +1126,7 @@ def cmd_render(args: argparse.Namespace) -> int:
         return 1
     rms = sorted(st["rms_db"] for st in stats)
     median_rms = rms[len(rms) // 2]
-    for line, st in zip(lines, stats):
-        why = []
-        if st["clipped"]:
-            why.append(f"{st['clipped']} clipped samples")
-        if st["max_gap_ms"] > 900:
-            why.append(f"{st['max_gap_ms']} ms gap inside the line")
-        if len(line["text"]) >= 25 and not 9 <= st["chars_per_s"] <= 24:
-            why.append(f"{st['chars_per_s']} chars/s")
-        if abs(st["rms_db"] - median_rms) > 5:
-            why.append(f"level {st['rms_db']} dB vs median {median_rms}")
-        if why:
-            problems.append(f"line {line['i']} ({', '.join(why)}): {line['text']!r}")
+    problems += clip_problems(lines, stats, median_rms)
     leads = sorted(st["lead_ms"] for st in stats)
     tails = sorted(st["tail_ms"] for st in stats)
     natural = leads[len(leads) // 2] + tails[len(tails) // 2]
@@ -944,38 +1214,8 @@ def cmd_render(args: argparse.Namespace) -> int:
     if abs(offset_ms) > 30:
         problems.append(f"MP3 is offset {offset_ms} ms from the timeline")
 
-    # Re-hearing every line out of a 2-hour MP3 is most of a render, and a re-encode changes every
-    # byte, so nothing is cached. By default only lines whose clip is new or changed are re-heard,
-    # plus evenly spaced spot checks that would catch any timing drift; the rest keep their
-    # transcript from the last render (scored again with today's matcher).
-    if recheck != "none":
-        old = previous_mp3_results() if recheck == "changed" else {}
-        fresh = [n for n, line in enumerate(lines) if clip_path(line["text"]).name not in old]
-        rest = [n for n in range(len(lines)) if clip_path(lines[n]["text"]).name in old]
-        spot = CFG["spot_checks"] if args.spot is None else args.spot
-        spots = {rest[round(k * (len(rest) - 1) / max(1, spot - 1))] for k in range(min(spot, len(rest)))}
-        todo = sorted(set(fresh) | spots)
-        print(f"re-hearing {len(todo)} of {len(lines)} lines out of the finished MP3 "
-              f"({len(fresh)} new or changed, {len(todo) - len(fresh)} spot checks)...", flush=True)
-        slices = [decoded[SR * timeline[n]["t0"] // 1000: SR * timeline[n]["t1"] // 1000] for n in todo]
-        results, mp3_issues = hear(slices, [lines[n] for n in todo], "MP3")
-        reheard = [None] * len(lines)
-        for n, r in zip(todo, results):
-            reheard[n] = r
-        for n, line in enumerate(lines):
-            if reheard[n] is None:
-                reheard[n], issue = rescore(old[clip_path(line["text"]).name], line, "MP3")
-                if issue:
-                    mp3_issues.append(issue)
-        problems += sorted(mp3_issues, key=lambda p: int(re.search(r"line (\d+)", p).group(1)))
-    else:   # nothing re-heard now: unchanged lines keep the last render's MP3 transcript, changed ones have none yet
-        old = previous_mp3_results() if verify else {}
-        reheard = [rescore(old[clip_path(line["text"]).name], line, "MP3")[0]
-                   if clip_path(line["text"]).name in old else {"heard": None, "match": None} for line in lines]
-
-    def mean(results: list[dict]) -> float | None:
-        got = [r["match"] for r in results if r.get("match") is not None]
-        return round(sum(got) / len(got), 3) if got else None
+    reheard, mp3_issues = rehear(args, lines, timeline, decoded, verify, recheck)
+    problems += mp3_issues
 
     gaps = sorted(set(line["pause"] + comp_ms + KEEP_LEAD_MS + KEEP_TAIL_MS for line in lines))
     words = sum(len(line["text"].split()) for line in lines)
@@ -989,9 +1229,9 @@ def cmd_render(args: argparse.Namespace) -> int:
         "effective_gaps_ms": gaps, "loudness_before": before, "gain_db": gain, "trim_db": trim,
         "limiter_touched_share": limiter_share, "loudness_after": after,
         "mp3_offset_ms": offset_ms,
-        "clip_match": {"whisper_mean": mean(heard),
+        "clip_match": {"whisper_mean": mean_match(heard),
                        "second_opinions": sum("nova" in r for r in heard)},
-        "mp3_match": {"whisper_mean": mean(reheard),
+        "mp3_match": {"whisper_mean": mean_match(reheard),
                       "second_opinions": sum("nova" in r for r in reheard),
                       "reheard": sum(not r.get("carried") for r in reheard) if recheck != "none" else 0,
                       "kept_from_last_render": sum(bool(r.get("carried")) for r in reheard)},
@@ -1212,6 +1452,11 @@ def cmd_status(_: argparse.Namespace) -> int:
           + (f", {len(errors)} with symbols the voice can't say → fix, then plan" if errors else ""))
     unvoiced = list(dict.fromkeys(t for t in texts if not clip_path(t).exists()))
     print(f"voice: {len(unvoiced)} line(s) without a clip" + (" → run voice" if unvoiced else ""))
+    if CFG["by_section"]:
+        sound, groups = load_sound(), section_groups(lines)
+        stale = [g[0]["section"] for g in groups if sound is None or (k := section_key(g, sound)) is None
+                 or not (WORK / "sections" / f"{k}.mp3").exists()]
+        print(f"sections: {len(stale)} of {len(groups)} to build" + (": " + ", ".join(map(str, stale)) if stale else ""))
     try:
         report = json.loads((WORK / "report.json").read_text())
         timeline = json.loads((WORK / "timeline.json").read_text())
@@ -1274,6 +1519,7 @@ def main() -> int:
     render.add_argument("--recheck", choices=("changed", "all", "none"),
                         help="lines re-heard out of the finished MP3: new/changed + spot checks (default), all, none")
     render.add_argument("--spot", type=int, help="spot checks among unchanged lines (default: config spot_checks, 12)")
+    render.add_argument("--remaster", action="store_true", help="by_section: measure the gain again and rebuild every section")
     render.add_argument("--no-verify", action="store_true", help="skip Whisper/Nova entirely: a quick draft render")
     render.add_argument("--preview", metavar="LINES",
                         help='only these lines → preview.mp3 to listen to ("40-60,75" or text they contain)')
