@@ -1,0 +1,23 @@
+{
+  "type": "object",
+  "properties": {
+    "findings": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "where": {"type": "string", "description": "file:line, section, or item number"},
+          "severity": {"type": "string", "enum": ["blocker", "important", "minor"]},
+          "problem": {"type": "string", "description": "what is wrong, in one or two sentences"},
+          "evidence": {"type": "string", "description": "the input, quote or case that shows it"},
+          "fix": {"type": "string", "description": "the smallest change that fixes it"},
+          "confidence": {"type": "string", "enum": ["high", "medium", "low"]}
+        },
+        "required": ["where", "severity", "problem", "evidence", "fix", "confidence"]
+      }
+    },
+    "verdict": {"type": "string", "enum": ["good as is", "fix first", "rethink"]},
+    "summary": {"type": "string", "description": "two or three sentences"}
+  },
+  "required": ["findings", "verdict", "summary"]
+}

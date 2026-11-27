@@ -1,0 +1,23 @@
+{
+  "type": "object",
+  "properties": {
+    "recommendation": {"type": "string", "description": "what to do, in one or two sentences"},
+    "why": {"type": "array", "items": {"type": "string"}, "description": "the reasons, most important first"},
+    "options": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "option": {"type": "string"},
+          "gain": {"type": "string", "description": "expected benefit, with a number when one can be estimated"},
+          "cost_or_risk": {"type": "string"},
+          "verdict": {"type": "string", "enum": ["do", "maybe", "skip"]}
+        },
+        "required": ["option", "gain", "cost_or_risk", "verdict"]
+      }
+    },
+    "missing": {"type": "array", "items": {"type": "string"}, "description": "what the brief did not say that would change the answer"},
+    "would_change_my_mind": {"type": "string"}
+  },
+  "required": ["recommendation", "why", "options", "missing", "would_change_my_mind"]
+}
