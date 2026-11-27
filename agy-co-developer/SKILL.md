@@ -43,7 +43,8 @@ python3 $A forget reviewer                                   # the next ask star
   - `room/`: the empty folder agy runs in.
 - **In a code repo**, add `.agy/` to `.gitignore`, or point `AGY_HOME` at a notes folder when the record should be kept.
 - **Exit codes:** 0 = answer saved and printed; 2 = agy failed or answered empty; 3 = the usage quota was hit, so wait for the reset.
-- **Long asks:** run them in the background. Send one ask at a time per role; different roles can run in parallel. Four parallel streams worked.
+- **Long asks:** run them in the background. Send one ask at a time per role; different roles can run in parallel (the helper locks
+  `sessions.json`). Twelve roles, four at a time, worked: for example one fact-check role per chapter, `xargs -P 4`.
 
 **Without the helper** (any agent, any shell), run agy yourself from an empty folder:
 

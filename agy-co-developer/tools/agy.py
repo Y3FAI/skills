@@ -19,7 +19,11 @@ Records: $AGY_HOME, else ./.agy  (sessions.json, usage.jsonl, ROLE/NNN-brief.md,
 Exit codes: 0 answer saved and printed · 2 agy failed or answered empty · 3 usage quota hit (wait for the reset).
 Python 3 standard library only.
 """
-import datetime, json, os, pathlib, re, subprocess, sys
+import contextlib, datetime, json, os, pathlib, re, subprocess, sys
+try:
+    import fcntl
+except ImportError:                # Windows: no lock; run one ask at a time there
+    fcntl = None
 
 HOME = pathlib.Path(os.environ.get("AGY_HOME") or ".agy").resolve()
 SESSIONS = HOME / "sessions.json"
@@ -57,6 +61,16 @@ def load():
 
 def save(s):
     SESSIONS.write_text(json.dumps(s, indent=1))
+
+
+@contextlib.contextmanager
+def locked():
+    """Parallel asks (different roles) each update sessions.json: re-read it under a lock, so none overwrites another."""
+    HOME.mkdir(parents=True, exist_ok=True)
+    with open(HOME / ".lock", "w") as f:
+        if fcntl:
+            fcntl.flock(f, fcntl.LOCK_EX)
+        yield
 
 
 def git_clean(d):
@@ -148,8 +162,10 @@ def ask(argv):
     sess.update(conversation=d.get("conversation_id") or sess.get("conversation"), model=model,
                 calls=sess.get("calls", 0) + 1, tokens=sess.get("tokens", 0) + int(u.get("total_tokens") or 0),
                 last_input=int(u.get("input_tokens") or 0), last=started.isoformat(timespec="seconds"), last_answer=str(out))
-    S[role] = sess
-    save(S)
+    with locked():
+        S = load()
+        S[role] = sess
+        save(S)
     with USAGE.open("a") as f:
         f.write(json.dumps(dict(time=sess["last"], role=role, call=tag, model=model, conversation=sess["conversation"],
                                 seconds=round(d.get("duration_seconds") or 0), usage=u, brief_bytes=len(brief.encode()))) + "\n")
@@ -177,10 +193,11 @@ def status():
 
 
 def forget(role):
-    S = load()
-    if S.pop(role, None) is None:
-        return print(f"no conversation for {role}")
-    save(S)
+    with locked():
+        S = load()
+        if S.pop(role, None) is None:
+            return print(f"no conversation for {role}")
+        save(S)
     print(f"{role}: forgotten; its briefs and answers stay in {HOME / role}")
 
 
