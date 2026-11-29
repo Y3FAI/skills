@@ -69,6 +69,7 @@ Add new lessons at the end, with the date, course and the student's words.
 | 29 Nov | SCI201 | "the female in imgs have a skirt very short, it maybe sensitive issue for others in my country" | Modest clothing in every picture: long skirts, full-length clothes or a lab coat; check every image | holds |
 | 29 Nov | all | "core of skill is care for student and not rushing and organization" | The three principles at the top of SKILL.md | holds |
 | 29 Nov | SCI201 | asked whether to restart Zen for pictures: "can you use firefox" | Make pictures in plain Firefox (signed in to Gemini), so the student's main browser is never restarted | holds |
+| 29 Nov | SCI201 | "some terms are not defined … 'Hot reservoir temperature — MUST be in Kelvin' what is reservoir, maybe we need section for definitions only what the slides define" | A Definitions section after the Big Picture on every page: the slides' definitions, plus a plain meaning for each word the slides use without defining | holds |
 
 ## Read-along (all courses)
 

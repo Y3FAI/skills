@@ -37,6 +37,21 @@ TF_CHECK = [
 ]
 
 
+# Definitions section: every word the cards use, grouped under the card that uses it, shown after the Big Picture.
+# Slide definitions stay close to the slide's wording; a word the slides use without defining gets one plain line.
+DEFS = [
+    ("u1-speed", [
+        ("Distance", r"How far something travels along its path, in metres or kilometres."),
+        ("Average speed", r"\(v = d/t\), the total distance divided by the total time."),
+    ]),
+    ("u1-density", [
+        ("Mass", r"How much matter an object has, in kilograms."),
+        ("Volume", r"How much space an object takes up, in cubic metres."),
+        ("Density", r"\(\rho = m/V\), the mass in each cubic metre of a material."),
+    ]),
+]
+
+
 def week():
     cards = [
         dict(
@@ -152,5 +167,5 @@ def week():
             parts=[("Part 1", "Speed", r"How far for each second."), ("Part 2", "Density", r"How much mass in each cubic metre.")],
             closing=r"**That is the whole unit.** Each topic below starts from an everyday scene, then the formula, a worked example and practice.",
         ),
-        cards=cards, F=F, drill=drill, cheat=cheat, constants=constants, full_practice=full_practice, tf=TF_CHECK,
+        cards=cards, F=F, drill=drill, cheat=cheat, constants=constants, full_practice=full_practice, tf=TF_CHECK, definitions=DEFS,
     )

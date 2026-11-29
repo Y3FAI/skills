@@ -82,7 +82,7 @@ def text_say(s):
     s = re.sub(r"(?<![\w])N\s*/\s*\(\s*A\s*[·⋅]\s*m\s*\)", "newtons per ampere metre", s)
     s = U_COMPOUND.sub(compound, s)
     s = re.sub(r"(?<![\d.])1 (volts|coulombs|amperes|ohms|webers) per\b", lambda m: "1 " + ONE[m.group(1)] + " per", s)   # 1 V/m
-    s = re.sub(r"(?<![\d.])1 (joules|newtons) per coulomb\b", lambda m: "1 " + ONE[m.group(1)] + " per coulomb", s)       # 1 J/C, 1 N/C
+    s = re.sub(r"(?<![\d.])1 (joules|newtons|coulombs) per (coulomb|second)\b", lambda m: "1 " + ONE[m.group(1)] + " per " + m.group(2), s)       # 1 J/C, 1 N/C
     s = U_AFTER_NUM_E.sub(num_unit, s)
     s = U_AFTER_NUM.sub(num_unit, s)
     s = re.sub(r"\b(grams|kilograms|metres|joules) (piece|block|sample|bar|cube|chunk|ball|lump|bottle)\b",
@@ -123,7 +123,7 @@ def text_say(s):
     s = re.sub(r"(?<![\w.])[−-](?=\d)", "negative ", s)
     s = re.sub(r"(?<![\w.)])\+(?=\d)", "positive ", s)
     s = re.sub(r"Δ\s*", "delta ", s)
-    s = s.replace("×", " times ").replace("÷", " divided by ").replace("≈", " about ").replace("±", " plus or minus ")
+    s = s.replace("×", " times ").replace("÷", " divided by ").replace("≈", " about ").replace("±", " plus or minus ").replace("∓", " minus or plus ")
     s = s.replace("≫", " much larger than ").replace("≪", " much smaller than ")
     s = re.sub(r"\s+·\s+", "; ", s)                                                          # a separator between items
     s = re.sub(r"\s*·\s*", ", ", s)
@@ -164,6 +164,7 @@ def prep(tex):
     t = re.sub(r"\\text\{([^{}]*?)\s*m\}\^\{?3\}?", r"\\text{\1 m³}", t)
     t = re.sub(r"\\text\{([^{}]*?)\s*m\}\^\{?2\}?", r"\\text{\1 m²}", t)
     t = re.sub(r"\b([A-Z])\\text\{-\}([A-Z])\b", r"\\text{\1 \2}", t)                              # P\text{-}V → P V, not P times V
+    t = re.sub(r"(?<![A-Za-z\\])([A-Za-z])'", r"\1\\text{ prime}", t)                                   # f' → f prime (a lone letter's prime)
     t = re.sub(r"\\q?quad", " , ", t)                                                     # formulas side by side
     t = re.sub(r"\\frac\{1\}\{2\}", r"\\text{one half}", t)                                     # ½ k A² → one half k A squared
     t = re.sub(r"\\sin\^\{-1\}", r"\\text{inverse sine of}", t)                                 # sin⁻¹ → inverse sine of
@@ -246,6 +247,8 @@ def expr(toks):
             out.append(f"the square root of {expr(a)}"); prev = "close"; continue
         if name == "pm":
             out.append("plus or minus"); prev = "op"; continue
+        if name == "mp":                                                       # \mp in the Doppler denominator
+            out.append("minus or plus"); prev = "op"; continue
         if name in FUNCS:
             if name in ("cos", "sin", "tan", "log", "ln") and prev in ("num", "var", "close", "sub"):
                 out.append("times")
@@ -280,7 +283,9 @@ def expr(toks):
         if tok in ("^", "_"):
             arg, i = group(toks, i)
             if tok == "_":
-                out.append(expr(arg)); prev = "sub"; continue
+                sub = expr(arg)
+                sub = {"e q": "equivalent", "eq": "equivalent", "0": "zero"}.get(sub, sub)   # R_eq → R equivalent, R_0 → R zero
+                out.append(sub); prev = "sub"; continue
             a = "".join(arg)
             if a == "\\circ":
                 out.append("degrees")

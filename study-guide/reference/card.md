@@ -11,14 +11,19 @@ The builder (`builder/`) renders exactly this. Field names below are the unit mo
    - Weeks 9–13 used a pot of water on a stove, a car engine, a swing, a stadium wave, sunbeams through a doorway.
    - "Do not memorise formulas yet, just see how the parts fit together."
    - Optional picture (`img`).
-3. **One card per concept** (`cards`), in learning order.
-4. **End of unit:**
+3. **Definitions** (`definitions`): every word the cards use, grouped under each card's title, before Topic 1, so no word is used before it is defined.
+   - A list of `(card_id, [(term, meaning), …])`. Each line is voiced as "term: meaning".
+   - **What the slides define, in the slides' own words.** A word the slides *use* without defining (reservoir, isothermal, medium, normal) gets one plain line that fits how the slides use it.
+   - Units, symbols in formulas (\(\alpha\), \(R_0\)) and laws count too. Keep each meaning to one or two sentences.
+   - The build stops on an unknown card id, an empty group or meaning, or a term listed twice.
+4. **One card per concept** (`cards`), in learning order.
+5. **End of unit:**
    - **Cheat sheet** (`cheat`): every concept on one screen: what the question asks, what to use, what to watch. Voiced.
    - **Key values** (`constants`): constants, prefixes, unit equalities. Voiced.
    - **True or false** (`tf`): 10–16 statements written the way the exam writes them, in topic order, each with a one-line why. Silent. Only if the exam has true/false.
    - **Pick the right formula** (`drill`, `F`): 6–11 questions; the student picks the formula without solving. Choices shuffle. Silent.
    - **Full practice** (`full_practice`): every remaining past-exam question, shuffled on every visit, with "Shuffle & reset". Silent.
-5. **A floating formula drawer** with every formula of the unit and its plain line.
+6. **A floating formula drawer** with every formula of the unit and its plain line.
 
 ## The card, in render order
 
