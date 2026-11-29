@@ -1,0 +1,11 @@
+{
+ "code": "PHY 101",
+ "code_say": "P H Y 101",
+ "bank": "",
+ "site_out": "~/dev/y3f/2026-fall/phy101/final-prep/final-guide/{slug}/index.html",
+ "katex_css_site": "../../../../assets/katex-0.19.0/katex.min.css",
+ "katex_css_local": "../../../../y3f-site/assets/katex-0.19.0/katex.min.css",
+ "drill_intro": "Choosing the right formula is half the mark. Read what each question gives you, ignore the numbers, and tap the formula that fits.",
+ "fs_const": "<strong>Constants:</strong> \\(g = 9.8\\text{ m/s}^2\\)",
+ "banned_words": ["flooki"]
+}
