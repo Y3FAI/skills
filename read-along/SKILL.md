@@ -98,6 +98,7 @@ Clips and transcripts are cached in `~/.cache/read-along/<slug>/`, so only chang
 $PY tools/readalong.py CONFIG plan       # page → spoken_script.txt; fails on symbols. READ the script.
 $PY tools/readalong.py CONFIG status     # what changed since the last render; what voice/render/publish still need
 $PY tools/readalong.py CONFIG voice      # local Kokoro, about 1–2 s per line, only lines without a clip; --all redoes all
+$PY tools/readalong.py CONFIG rhythm     # lines where a sentence break has no real pause; then voice again to fix them
 $PY tools/readalong.py CONFIG render     # MP3: edge-trimmed clips, planned pauses, loudness, checks
 $PY tools/readalong.py CONFIG publish    # MP3 out + player in; --force if only false alarms remain
 $PY tools/readalong.py CONFIG strip      # take the player off the page again
@@ -155,4 +156,6 @@ Serve the folder over HTTP (`python3 -m http.server`), not `file://`, because se
 - **R2 404s:** probe a new URL only with a throwaway query string, or the CDN caches a 404 for hours. `put_audio` does this.
 - **Stray `.wrangler/` folder:** wrangler writes `.wrangler/` into the folder it runs from. The tool runs it from the cache dir; if you run wrangler yourself, don't commit that folder.
 - **Copy-paste:** text copied from a KaTeX page comes out doubled ("a32a32"), because the hidden MathML copy is included. That's normal; what's on screen is fine.
+- **Letter A next to punctuation:** misaki shifted a `[A](/ˈA/)` override that touched a mark ("beyond A; for A less than 0" came out "beyond A; A uh less A zero", and "A. Two tails" lost "Two"). `pronounce` now leaves a space before the mark. Clips are cached by text, so a clip voiced before a pronunciation fix keeps its old sound: move that clip out of `clips/` and voice again, then `render --recheck all`.
+- **Run-on sentences (rhythm):** Kokoro drops a full stop after a lone letter or an opening list number ("use C. Mass given" → no pause; "2. Heat" → "two heat"), and some question marks and colons get under 100 ms. The tool now adds a zero-width space before such a stop (only when more words follow), and `voice` measures every break in the clip (Kokoro's word timings + the silence there). A line whose . ? ! break is under 180 ms, or : ; under 60 ms, is voiced again one piece at a time with 450/300 ms joins. `rhythm` lists what still runs on (it times older clips once, ~1 s per line, then caches in `breaks/`). Write headings as "Topic 2." rather than "2.".
 - **Short fragments:** "Solve:" or "Cofactor:" alone can come out unclear. Merge them with the next line, or add context.

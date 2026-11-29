@@ -388,8 +388,39 @@ def _with_retries(call, what: str, attempts: int = 10):
     raise SystemExit(f"error: {what} failed — {last}")
 
 
+# Kokoro's phonemizer reads a full stop after a lone letter, or after a list number that opens a line, as part of an
+# initial and drops it: "use C. Mass given" ran on as "use C mass given" with 0 ms between them, and "2. Heat" as
+# "two heat". A zero-width space before the mark keeps the stop and its pause. The letter a is left out: with the
+# space it turns into the article "uh" (`pronounce` handles A). The clip key follows, so affected lines re-voice.
+LONE_STOP = re.compile(r"(?<![\w'.\u200b])([B-Zb-z])\.(?=\s+\S)|^(\d+)\.(?=\s+\S)")   # only before more words:
+# at the very end the stop has nothing to separate, and the space there takes the stress off the letter ("m and c"
+# came out "Amunsee")
+
+
+def keep_stops(text: str) -> str:
+    return LONE_STOP.sub(lambda m: (m.group(1) or m.group(2)) + "\u200b.", text)
+
+
 def clip_path(text: str) -> Path:
-    return WORK / "clips" / (hashlib.sha256(f"{MODEL}|{CFG['voice']}|{text}".encode()).hexdigest()[:24] + ".pcm")
+    marks = by_sentence().get(text)
+    spoken = keep_stops(text) + (f" |by sentence {marks}" if marks else "")
+    return WORK / "clips" / (hashlib.sha256(f"{MODEL}|{CFG['voice']}|{spoken}".encode()).hexdigest()[:24] + ".pcm")
+
+
+_BY_SENTENCE: dict | None = None
+
+
+def by_sentence(text: str | None = None, marks: str | None = None) -> dict:
+    """Lines voiced one piece at a time (see `rhythm`) → the marks they were split at; breaks/by-sentence.json."""
+    global _BY_SENTENCE
+    path = WORK / "breaks" / "by-sentence.json"
+    if _BY_SENTENCE is None:
+        _BY_SENTENCE = json.loads(path.read_text()) if path.exists() else {}
+    if text is not None and _BY_SENTENCE.get(text) != marks:
+        _BY_SENTENCE[text] = marks
+        path.parent.mkdir(exist_ok=True)
+        path.write_text(json.dumps(_BY_SENTENCE, ensure_ascii=False, indent=1, sort_keys=True))
+    return _BY_SENTENCE
 
 
 def synth(text: str) -> bytes:
@@ -404,7 +435,7 @@ def synth(text: str) -> bytes:
     if not key:
         raise SystemExit("error: set OPENROUTER_API_KEY")
     VOICE = CFG["voice"]
-    payload = json.dumps({"model": MODEL, "voice": VOICE, "input": text, "response_format": "pcm"}).encode()
+    payload = json.dumps({"model": MODEL, "voice": VOICE, "input": keep_stops(text), "response_format": "pcm"}).encode()
 
     def call() -> bytes:
         request = urllib.request.Request("https://openrouter.ai/api/v1/audio/speech", data=payload, method="POST",
@@ -1267,55 +1298,221 @@ def pronounce(text: str) -> str:
         nxt = re.match(r"\s*([A-Za-z0-9]+)", text[m.end():])
         word = nxt.group(1) if nxt else ""
         article = starts and (word[:1].isdigit() or (len(word) > 1 and word[0].islower() and word not in NOT_A_NOUN))
-        return "A" if article else LETTER_A
+        if article:
+            return "A"
+        # misaki shifts an override that touches punctuation onto the next words ("beyond A; for A less than 0"
+        # came out "beyond A; A uh less A zero"), so keep a space between the override and the mark.
+        return LETTER_A + (" " if re.match(r"[.,;:?!]", text[m.end():m.end() + 1]) else "")
     return re.sub(r"\bA\b", one, text)
 
 
-def cmd_voice(args: argparse.Namespace) -> int:
-    """Voice the planned lines with Kokoro on this machine, into the same cache `render` reads."""
+def kokoro():
     os.environ.setdefault("PYTORCH_ENABLE_MPS_FALLBACK", "1")
     # Once the weights are cached, never ask Hugging Face again: a flaky network otherwise stalls every run.
     if (Path.home() / ".cache" / "huggingface" / "hub" / "models--hexgrad--Kokoro-82M").exists():
         os.environ.setdefault("HF_HUB_OFFLINE", "1")
     try:
-        import numpy as np
         from kokoro import KPipeline
     except ImportError:
         raise SystemExit("error: Kokoro is not installed here; run tools/setup.sh and use its venv's python")
+    return KPipeline(lang_code="a", repo_id="hexgrad/Kokoro-82M")
+
+
+def cmd_voice(args: argparse.Namespace) -> int:
+    """Voice the planned lines with Kokoro on this machine, into the same cache `render` reads. A line whose sentence
+    breaks come out with no pause (see `rhythm`) is voiced again one sentence at a time, joined by JOIN_MS."""
+    import numpy as np
     plan_file = WORK / "plan.json"
     if not plan_file.exists():
         raise SystemExit("error: run `plan` first")
     lines = json.loads(plan_file.read_text())["lines"]
-    pipe = KPipeline(lang_code="a", repo_id="hexgrad/Kokoro-82M")
-
-    def voice(text: str) -> tuple[bytes, str]:
-        parts, phonemes = [], []
-        for result in pipe(pronounce(text), voice=CFG["voice"], speed=1.0, split_pattern=None):
-            audio = result.audio.cpu().numpy() if hasattr(result.audio, "cpu") else np.asarray(result.audio)
-            parts.append(audio)
-            phonemes.append(result.phonemes)
-        wave_ = np.concatenate(parts) if parts else np.zeros(SR // 2, dtype=np.float32)
-        return (np.clip(wave_, -1.0, 1.0) * 32767.0).round().astype("<i2").tobytes(), " | ".join(phonemes)
+    pipe = kokoro()
 
     if args.say:
-        pcm, phonemes = voice(args.say)
-        print(pronounce(args.say))
+        audio, breaks, phonemes = kokoro_line(pipe, args.say)
+        print(pronounce(keep_stops(args.say)).replace("\u200b", "·"))
         print(phonemes)
-        print(f"{len(pcm) // 2 * 1000 // SR} ms")
+        print(f"{len(audio) * 1000 // SR} ms; breaks: " + ", ".join(f"{b['after']}{b['mark']} {b['ms']} ms" for b in breaks))
         return 0
-    todo = list(dict.fromkeys(line["text"] for line in lines if args.all or not clip_path(line["text"]).exists()))
+
+    def runs_on(text: str) -> bool:     # an existing clip that `rhythm` measured as running on
+        side = breaks_file(text)
+        if text in by_sentence() or not side.exists():
+            return False
+        bad = run_on(json.loads(side.read_text()))
+        return bool(bad) and len(sentences(text, split_marks(bad))) > 1
+
+    todo = list(dict.fromkeys(line["text"] for line in lines
+                              if args.all or not clip_path(line["text"]).exists() or runs_on(line["text"])))
     print(f"voicing {len(todo)} of {len(lines)} lines locally ({CFG['voice']})", flush=True)
-    start = time.time()
+    start, split = time.time(), 0
     for n, text in enumerate(todo, 1):
-        pcm, _ = voice(text)
+        audio, breaks, _ = kokoro_line(pipe, text)
+        marks = split_marks(run_on(breaks))
+        if marks and len(sentences(text, marks)) > 1:
+            audio, breaks = kokoro_by_sentence(pipe, text, marks)
+            by_sentence(text, marks)
+            split += 1
+        pcm = (np.clip(audio, -1.0, 1.0) * 32767.0).round().astype("<i2").tobytes()
         path = clip_path(text)
         path.parent.mkdir(parents=True, exist_ok=True)
         tmp = path.with_suffix(".tmp")
         tmp.write_bytes(pcm)
         tmp.replace(path)
+        breaks_file(text).write_text(json.dumps(breaks, ensure_ascii=False))
         if n % 25 == 0 or n == len(todo):
             print(f"  {n}/{len(todo)}  {time.time() - start:.0f}s", flush=True)
+    if split:
+        print(f"{split} line(s) ran on and were voiced one piece at a time")
     return 0
+
+
+# ---- rhythm ---------------------------------------------------------------------
+# A sentence break inside a line should be a real pause. Kokoro's word timings say where each break is, and the clip
+# says how much silence is there. Measured on SCI201 Week 9 (329 breaks): a break Kokoro keeps is 190-620 ms after
+# . ? ! and 70-520 ms after : ; ; one it runs through is 0-150 ms (a full stop after a lone letter, which keep_stops
+# now fixes, and some question marks, which no spelling fixes: those lines are voiced one sentence at a time).
+
+STOPS = ".?!:;"
+END_MS = 180                # . ? ! below this ran on
+MARK_MS = 60                # : ; below this ran on
+JOIN_MS = {".": 450, "?": 450, "!": 450, ":": 300, ";": 300}   # silence at a join, by the mark before it
+NOT_A_STOP = {"vs.", "etc.", "Dr.", "Mr.", "Mrs.", "Ms.", "St.", "No."}
+
+
+def breaks_file(text: str) -> Path:
+    folder = WORK / "breaks"
+    folder.mkdir(exist_ok=True)
+    return folder / (clip_path(text).stem + ".json")
+
+
+def split_marks(bad: list[dict]) -> str:
+    """Where to cut a line that ran on: at every sentence end, and also at : ; when one of those ran on."""
+    if not bad:
+        return ""
+    return ".?!" + (":;" if any(b["mark"] in ":;" for b in bad) else "")
+
+
+def sentences(text: str, marks: str = ".?!") -> list[str]:
+    out: list[str] = []
+    for part in re.split(rf"(?<=[{re.escape(marks)}])\s+(?=\S)", text):
+        last = out[-1].split()[-1] if out else ""
+        if out and (last in NOT_A_STOP or "." in last[:-1]):
+            out[-1] += " " + part           # e.g. / U.S. / vs. do not end a sentence
+        else:
+            out.append(part)
+    return out
+
+
+def _quiet(audio):
+    import numpy as np
+    hop = SR // 100
+    n = len(audio) // hop
+    if not n:
+        return np.zeros(0, dtype=bool)
+    rms = np.sqrt((audio[: n * hop].reshape(n, hop) ** 2).mean(1) + 1e-12)
+    return rms < rms.max() * 10 ** (-40 / 20)
+
+
+def _breaks(audio, tokens) -> list[dict]:
+    """The longest silence (10 ms frames, 40 dB under the loudest) between the word before each mark and the word after."""
+    quiet, out = _quiet(audio), []
+    words = [t for t in (tokens or []) if t.text.strip()]
+    for k, tok in enumerate(words[:-1]):
+        text = tok.text.replace("\u200b", "")
+        if text[-1:] not in STOPS or text in NOT_A_STOP or "." in text[:-1]:
+            continue
+        before = words[k - 1] if text in STOPS and k else tok
+        after = words[k + 1]
+        if None in (before.start_ts, before.end_ts, after.start_ts):
+            continue
+        run = best = 0
+        for q in quiet[int(max(before.start_ts, before.end_ts - 0.35) * 100): int((after.start_ts + 0.12) * 100)]:
+            run = run + 1 if q else 0
+            best = max(best, run)
+        out.append({"after": before.text.replace("\u200b", "").rstrip(STOPS), "mark": text[-1], "ms": best * 10})
+    return out
+
+
+def run_on(breaks: list[dict]) -> list[dict]:
+    return [b for b in breaks if b["ms"] < (END_MS if b["mark"] in ".?!" else MARK_MS)]
+
+
+def kokoro_line(pipe, text: str):
+    """One Kokoro pass over a line → (float audio, breaks, phonemes)."""
+    import numpy as np
+    parts, breaks, phonemes = [], [], []
+    for result in pipe(pronounce(keep_stops(text)), voice=CFG["voice"], speed=1.0, split_pattern=None):
+        audio = result.audio.cpu().numpy() if hasattr(result.audio, "cpu") else np.asarray(result.audio)
+        parts.append(audio)
+        breaks += _breaks(audio, result.tokens)
+        phonemes.append(result.phonemes)
+    audio = np.concatenate(parts) if parts else np.zeros(SR // 2, dtype=np.float32)
+    return audio, breaks, " | ".join(phonemes)
+
+
+def kokoro_by_sentence(pipe, text: str, marks: str = ".?!"):
+    """Each sentence its own Kokoro pass, joined by JOIN_MS of silence. Every piece comes with 300-450 ms of its own
+    silence at each end, so the join keeps at most 120 ms of the tail before it and 60 ms of the lead after it."""
+    import numpy as np
+
+    def edge(quiet, from_end):
+        run = 0
+        for q in (quiet[::-1] if from_end else quiet):
+            if not q:
+                break
+            run += 1
+        return run * 10
+
+    pieces, breaks = [], []
+    chunks = sentences(text, marks)
+    for n, chunk in enumerate(chunks):
+        audio, inner, _ = kokoro_line(pipe, chunk)
+        quiet = _quiet(audio)
+        if pieces:
+            tail = min(edge(_quiet(pieces[-1]), True), 120)
+            lead = min(edge(quiet, False), 60)
+            pieces[-1] = pieces[-1][: len(pieces[-1]) - SR * (edge(_quiet(pieces[-1]), True) - tail) // 1000]
+            audio = audio[SR * (edge(quiet, False) - lead) // 1000:]
+            prev = chunks[n - 1].split()[-1]
+            join = JOIN_MS.get(prev[-1], 450)
+            pieces.append(np.zeros(SR * (join - tail - lead) // 1000, dtype=np.float32))
+            breaks.append({"after": prev[:-1], "mark": prev[-1], "ms": join})
+        pieces.append(audio)
+        breaks += inner
+    return np.concatenate(pieces), breaks
+
+
+def cmd_rhythm(_: argparse.Namespace) -> int:
+    """List the lines whose sentence breaks have no real pause. Breaks are measured when `voice` makes a clip; lines
+    voiced before this existed are timed here once (Kokoro is deterministic, so it is the same audio) and cached."""
+    plan_file = WORK / "plan.json"
+    if not plan_file.exists():
+        raise SystemExit("error: run `plan` first")
+    lines = json.loads(plan_file.read_text())["lines"]
+    pipe, out = None, []
+    for line in lines:
+        side = breaks_file(line["text"])
+        if side.exists():
+            breaks = json.loads(side.read_text())
+        else:
+            pipe = pipe or kokoro()
+            marks = by_sentence().get(line["text"])
+            breaks = kokoro_by_sentence(pipe, line["text"], marks)[1] if marks else kokoro_line(pipe, line["text"])[1]
+            side.write_text(json.dumps(breaks, ensure_ascii=False))
+        out.append({"i": line["i"], "text": line["text"], "breaks": breaks, "run_on": run_on(breaks),
+                    "by_sentence": line["text"] in by_sentence()})
+    (WORK / "rhythm.json").write_text(json.dumps(out, ensure_ascii=False, indent=1))
+    flagged = [line for line in out if line["run_on"]]
+    print(f"rhythm: {sum(len(line['breaks']) for line in out)} sentence breaks in {len(out)} lines, "
+          f"{sum(line['by_sentence'] for line in out)} line(s) voiced one sentence at a time")
+    for line in flagged:
+        where = ", ".join(f"{b['after']}{b['mark']} {b['ms']} ms" for b in line["run_on"])
+        print(f"  line {line['i']}: {where} | {line['text'][:90]}")
+    fixable = sum(len(sentences(line["text"], split_marks(line["run_on"]))) > 1 for line in flagged)
+    print(f"{len(flagged)} line(s) run on" + (f" → run voice ({fixable} get voiced one piece at a time), then render"
+                                              if flagged else ""))
+    return 1 if flagged else 0
 
 
 # ---- publish --------------------------------------------------------------------
@@ -1526,12 +1723,13 @@ def main() -> int:
     publish = sub_.add_parser("publish")
     publish.add_argument("--force", action="store_true", help="publish although the report lists problems")
     sub_.add_parser("strip")
+    sub_.add_parser("rhythm", help="find sentence breaks the voice runs straight through (no pause)")
     args = parser.parse_args()
     load_config(args.config)
     if args.env_file:
         load_env(args.env_file)
     return {"plan": cmd_plan, "status": cmd_status, "voice": cmd_voice, "render": cmd_render,
-            "publish": cmd_publish, "strip": cmd_strip}[args.cmd](args)
+            "publish": cmd_publish, "strip": cmd_strip, "rhythm": cmd_rhythm}[args.cmd](args)
 
 
 if __name__ == "__main__":
