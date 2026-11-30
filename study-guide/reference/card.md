@@ -27,7 +27,6 @@ The builder (`builder/`) renders exactly this. Field names below are the unit mo
 | Title | `title` | the concept, in words; a combined page adds "(Week N)" |
 | Picture | `img_top` | optional anime picture of the story's scene (`pictures.md`) |
 | Story | `story` | the everyday scene, then the idea, **one sentence per line** |
-| Definitions | `definitions` (unit level, keyed by card id) | a small box with this card's words, right before the points and formulas that use them |
 | Points | `points` | the 2–4 facts to hold while solving, each with a **bold lead** |
 | Memory line | `memory` | one line to remember |
 | Diagram | `pic` | optional SVG + a caption that is voiced |
@@ -38,6 +37,7 @@ The builder (`builder/`) renders exactly this. Field names below are the unit mo
 | Spot table | `spot_table` | "what the question gives" → "what to use", only where choosing is the skill |
 | Trap | `trap_note` | one real mix-up, only where one exists |
 | Worked examples | `worked` | the method, then one example solved |
+| Definitions | `definitions` (unit level, keyed by card id) | a small box with this card's words, at the end of the card right before Try it |
 | Try it | `tries` | 2–5 questions right under the card, silent |
 
 ### Story
@@ -95,9 +95,10 @@ Every numeric example has `check=lambda: …`; the build recomputes it. Use the 
 
 ### Definitions inside the card
 
-- `definitions=[(card_id, [(term, meaning), …]), …]` in the unit module. Each card shows its own group in a box after its story; each line is voiced "term: meaning".
+- `definitions=[(card_id, [(term, meaning), …]), …]` in the unit module. Each card shows its own group in a box at its end, after the worked examples and right before Try it; each line is voiced "term: meaning".
 - **What the slides define, in the slides' own words.** A word the slides *use* without defining (reservoir, isothermal, medium, normal) gets one plain line that fits how the slides use it. Units, symbols and laws count too. One or two sentences each.
 - **Not one list at the top of the page.** The first version (29 Nov) put every group in a Definitions section after the Big Picture; the student: "why is Definitions placed on top of the study guide, they should be part of each related section when needed, this bad".
+- **Not in the middle of the card either.** The second version (30 Nov) put the box after the story, before the points and formulas; the student: "placing dif in middle of card some times rune the flow of card, we should place them at end before practice". The story, points, formulas and worked example read as one flow; the box closes the card as a lookup, before the student practises.
 - The build stops on an unknown card id, a card with two groups, an empty group or meaning, or a term listed twice.
 ## Combined pages (several units on one page)
 

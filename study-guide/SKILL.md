@@ -34,7 +34,7 @@ Each rushed draft in this log was rejected. Each slow, careful one was kept.
 
 - **One concept per card.** Split a card whose parts are asked separately.
 - **Small cards in learning order,** grouped into parts; a Big Picture story first; an end-of-unit block that ties it together.
-- **Every word defined where it is needed:** each card has a small Definitions box after its story, with what the slides define plus a plain line for each word they use without defining. Never one list at the top of the page.
+- **Every word defined where it is needed:** each card ends with a small Definitions box (after the worked examples, right before Practice, so it never breaks the card's flow), with what the slides define plus a plain line for each word they use without defining. Never one list at the top of the page.
 - **Every source accounted for:** every slide line mapped, every past-exam question placed exactly once (the build checks it).
 - **The right HTML shape for each piece of content:** steps as numbered lists, sets as bullets, a table only for a real side-by-side comparison.
 - **Tidy work:** a work folder per course with `STATE.md` ([templates/STATE.md](templates/STATE.md)), source maps, the unit modules and the builder; a later session continues from the files, not from memory.

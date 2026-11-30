@@ -37,7 +37,7 @@ TF_CHECK = [
 ]
 
 
-# Definitions section: every word the cards use, grouped under the card that uses it, shown after the Big Picture.
+# Definitions: every word the cards use, grouped under the card that uses it, shown as a box at the end of that card.
 # Slide definitions stay close to the slide's wording; a word the slides use without defining gets one plain line.
 DEFS = [
     ("u1-speed", [

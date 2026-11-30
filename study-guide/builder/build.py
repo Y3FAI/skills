@@ -102,7 +102,7 @@ def verify_week(wk):
 
     card_ids = {c["id"] for c in wk["cards"]}
     terms = []
-    for cid, items in wk.get("definitions") or []:          # Definitions: one box per card, after its story
+    for cid, items in wk.get("definitions") or []:          # Definitions: one box per card, at its end before Practice
         if cid not in card_ids:
             errs.append(f"definitions: unknown card id {cid!r}")
         if not items:
@@ -301,15 +301,6 @@ def topic_html(c, wk, n):
 
     for idx, p in enumerate(c["story"]):
         out.append(p_(p))
-    # Definitions: this card's words, right before the points and formulas that use them (student, 30 Nov:
-    # "they should be part of each related section when needed", not one list at the top of the page)
-    defs = dict(wk.get("definitions") or []).get(cid)
-    if defs:
-        out.append(f'<div class="defs-box"><p class="defs-h say"{say("Definitions", "label", where=cid + " definitions")}>Definitions</p><dl class="defs">'
-                   + "".join(f'<div class="say"{say(esc(t) + ": " + md(m), "term", where=cid + " definitions")}><dt>{esc(t)}</dt><dd>{md(m)}</dd></div>'
-                             for t, m in defs)
-                   + "</dl></div>")
-
         if idx == 1 and c.get("img_mid"):
             out.append(fig_html(c["img_mid"]))
 
@@ -365,6 +356,15 @@ def topic_html(c, wk, n):
     # 5. Worked example(s)
     out.append(h3("Worked example" + ("s" if len(c["worked"]) > 1 else "")))
     out.append(worked_html(c["worked"], where=cid))
+
+    # Definitions: this card's words, at the end of the card right before Practice (student, 30 Nov: in the
+    # middle of the card they break its flow; earlier the same day: part of each card, never one list at the top)
+    defs = dict(wk.get("definitions") or []).get(cid)
+    if defs:
+        out.append(f'<div class="defs-box"><p class="defs-h say"{say("Definitions", "label", where=cid + " definitions")}>Definitions</p><dl class="defs">'
+                   + "".join(f'<div class="say"{say(esc(t) + ": " + md(m), "term", where=cid + " definitions")}><dt>{esc(t)}</dt><dd>{md(m)}</dd></div>'
+                             for t, m in defs)
+                   + "</dl></div>")
 
     # 6. Interactive practice right after each topic (silent in the read-along)
     out.append(practice_block(c["tries"], f"Practice · {len(c['tries'])} interactive questions", open_=True))

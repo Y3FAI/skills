@@ -71,7 +71,8 @@ Add new lessons at the end, with the date, course and the student's words.
 | 29 Nov | SCI201 | asked whether to restart Zen for pictures: "can you use firefox" | Make pictures in plain Firefox (signed in to Gemini), so the student's main browser is never restarted | holds |
 | 29 Nov | SCI201 | "some terms are not defined … 'Hot reservoir temperature — MUST be in Kelvin' what is reservoir, maybe we need section for definitions only what the slides define" | A Definitions section after the Big Picture on every page: the slides' definitions, plus a plain meaning for each word the slides use without defining | replaced 30 Nov (next row) |
 | 30 Nov | SCI201 | "the imgs are not good, you focused too much of ai attention on people and forgot the point of the img" | A picture's prompt opens with the idea it teaches; the physics is the subject; no people unless the story needs them; clothing is one short line | holds |
-| 30 Nov | SCI201 | "why is Definitions placed on top of the study guide, they should be part of each related section when needed, this bad" | Definitions live inside each card, in a box after its story, right before the points and formulas that use them | holds |
+| 30 Nov | SCI201 | "why is Definitions placed on top of the study guide, they should be part of each related section when needed, this bad" | Definitions live inside each card, in a box after its story, right before the points and formulas that use them | replaced 30 Nov (next row) |
+| 30 Nov | SCI201 | "placing dif in middle of card some times rune the flow of card , we should place them at end before practice" | The Definitions box closes the card: after the worked examples, right before Practice | holds |
 
 ## Read-along (all courses)
 
