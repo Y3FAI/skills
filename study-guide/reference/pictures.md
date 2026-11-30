@@ -7,11 +7,19 @@ Two kinds, for two jobs.
 
 Pictures only add. They never replace text, and the guide must be complete without them. Content quality comes first: once, mid-build, the student stopped picture generation entirely ("lets focus on making the study guide in high quality and use svg when need") and only brought it back later.
 
+## The point first, people second
+
+Every picture exists to teach its card's idea at a glance (the mug that never un-shatters: real processes run one way). The people are props.
+
+- The prompt **opens with the idea** (the caption, sent as `{idea}`), then says the physics is the subject: large, central, with arrows, before/after, side-by-side.
+- **No people unless the story needs them** (start the scene with "No people."). Where a person is needed (a rider on a swing, listeners by an ambulance), they are small and secondary, and the scene says "only these people".
+- Clothing is **one short line** in STYLE, not a paragraph. In Nov 2026 the first modest-clothing redo spent half of each prompt on clothes; Gemini made the people the subject, added a background crowd of women in long skirts, and shrank the physics. The student: "you focused too much of ai attention on people and forgot the point of the img".
+
 ## Modest clothing, always
 
 The student asked for this explicitly (29 Nov 2026): short skirts are a sensitive issue in their country.
 
-- Every prompt says it (it is built into `pictures/jobs_template.py`'s STYLE): women and girls wear long skirts or full-length trousers with long sleeves, full-length home clothes, or a lab coat. No short skirts, shorts or sleeveless tops.
+- Every prompt says it in one line (built into `pictures/jobs_template.py`'s STYLE): anyone shown wears loose full-length clothes, long sleeves and full-length trousers or an ankle-length skirt. Fewer people means fewer chances to get it wrong.
 - **Check every image for it,** like any other error. Regenerate any picture that breaks it, including older guides' pictures.
 
 ## SVG diagrams
@@ -35,5 +43,5 @@ Made with Gemini in a logged-in Firefox-family browser through the browser-use s
   - **Labels:** few and short, spelled exactly.
 - Run `python3 pictures/gen.py <that folder>`: one new chat per unit, the Gemini tab brought to the front before every send (or typing silently fails), the picture taken through a canvas, up to 4 tries, saved as JPEG.
 - Gemini often errors or refuses ("having a hard time fulfilling"): retry; then simplify the prompt (drop insets, fewer labels).
-- **Look at every picture before placing it.** Real rejects: a two-headed arrow on a one-way wave; the normal drawn along the boundary; Doppler waves bunched behind the vehicle; ladder rungs numbered skipping 4; a "2r" arrow starting at r; mass and length labels contradicting the text; a stereotyped body (heavier rider drawn as an adult beside a child); short skirts.
+- **Look at every picture before placing it.** First question: does it teach the idea at a glance? Then clothing, then details. Real rejects: a two-headed arrow on a one-way wave; the normal drawn along the boundary; Doppler waves bunched behind the vehicle; ladder rungs numbered skipping 4; a "2r" arrow starting at r; mass and length labels contradicting the text; a stereotyped body (heavier rider drawn as an adult beside a child); short skirts.
 - Place them with `python3 pictures/place.py <pictures folder> <guide folder>`: it copies into `wkNN/img/` and adds `img_top=(file, caption, alt)` to the card (or `img=` to the Big Picture). Then rebuild, re-plan and voice the new captions.

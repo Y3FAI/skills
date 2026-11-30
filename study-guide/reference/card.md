@@ -11,19 +11,14 @@ The builder (`builder/`) renders exactly this. Field names below are the unit mo
    - Weeks 9–13 used a pot of water on a stove, a car engine, a swing, a stadium wave, sunbeams through a doorway.
    - "Do not memorise formulas yet, just see how the parts fit together."
    - Optional picture (`img`).
-3. **Definitions** (`definitions`): every word the cards use, grouped under each card's title, before Topic 1, so no word is used before it is defined.
-   - A list of `(card_id, [(term, meaning), …])`. Each line is voiced as "term: meaning".
-   - **What the slides define, in the slides' own words.** A word the slides *use* without defining (reservoir, isothermal, medium, normal) gets one plain line that fits how the slides use it.
-   - Units, symbols in formulas (\(\alpha\), \(R_0\)) and laws count too. Keep each meaning to one or two sentences.
-   - The build stops on an unknown card id, an empty group or meaning, or a term listed twice.
-4. **One card per concept** (`cards`), in learning order.
-5. **End of unit:**
+3. **One card per concept** (`cards`), in learning order. Each card defines its own words (below).
+4. **End of unit:**
    - **Cheat sheet** (`cheat`): every concept on one screen: what the question asks, what to use, what to watch. Voiced.
    - **Key values** (`constants`): constants, prefixes, unit equalities. Voiced.
    - **True or false** (`tf`): 10–16 statements written the way the exam writes them, in topic order, each with a one-line why. Silent. Only if the exam has true/false.
    - **Pick the right formula** (`drill`, `F`): 6–11 questions; the student picks the formula without solving. Choices shuffle. Silent.
    - **Full practice** (`full_practice`): every remaining past-exam question, shuffled on every visit, with "Shuffle & reset". Silent.
-6. **A floating formula drawer** with every formula of the unit and its plain line.
+5. **A floating formula drawer** with every formula of the unit and its plain line.
 
 ## The card, in render order
 
@@ -32,6 +27,7 @@ The builder (`builder/`) renders exactly this. Field names below are the unit mo
 | Title | `title` | the concept, in words; a combined page adds "(Week N)" |
 | Picture | `img_top` | optional anime picture of the story's scene (`pictures.md`) |
 | Story | `story` | the everyday scene, then the idea, **one sentence per line** |
+| Definitions | `definitions` (unit level, keyed by card id) | a small box with this card's words, right before the points and formulas that use them |
 | Points | `points` | the 2–4 facts to hold while solving, each with a **bold lead** |
 | Memory line | `memory` | one line to remember |
 | Diagram | `pic` | optional SVG + a caption that is voiced |
@@ -96,6 +92,13 @@ Every numeric example has `check=lambda: …`; the build recomputes it. Use the 
 - Explanations are quick: the reason in one or two lines, the working as one formula (`fu`). Label sources "Past exam" or "Homework", never a tool or bank name.
 - Keep the past exam's own numbers and choices; recompute every key in code (`check`). Fix a broken key minimally and tell the student.
 
+
+### Definitions inside the card
+
+- `definitions=[(card_id, [(term, meaning), …]), …]` in the unit module. Each card shows its own group in a box after its story; each line is voiced "term: meaning".
+- **What the slides define, in the slides' own words.** A word the slides *use* without defining (reservoir, isothermal, medium, normal) gets one plain line that fits how the slides use it. Units, symbols and laws count too. One or two sentences each.
+- **Not one list at the top of the page.** The first version (29 Nov) put every group in a Definitions section after the Big Picture; the student: "why is Definitions placed on top of the study guide, they should be part of each related section when needed, this bad".
+- The build stops on an unknown card id, a card with two groups, an empty group or meaning, or a term listed twice.
 ## Combined pages (several units on one page)
 
 When only part of the exam comes from some units (SCI201: about 30% of the final from Weeks 1–5), make one **high-yield** page:

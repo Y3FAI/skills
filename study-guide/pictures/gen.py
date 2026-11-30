@@ -64,7 +64,7 @@ def front():
 def make(job, tries=4):
     wk, fname, cid, scene, labels, cap, alt = job
     out = OUT / f"wk{wk}" / fname
-    pf = S / "_prompt.txt"; pf.write_text(STYLE.format(scene=scene, labels=labels))
+    pf = S / "_prompt.txt"; pf.write_text(STYLE.format(scene=scene, labels=labels, idea=cap))   # {idea} = the caption: the point the picture must teach
     for t in range(1, tries + 1):
         front(); s0 = state()
         r = subprocess.run(["bash", G, "send", str(pf)], capture_output=True, text=True)

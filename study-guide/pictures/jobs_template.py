@@ -2,11 +2,15 @@
 # One picture per card (its story's everyday scene) + one for the Big Picture.
 # (unit key, file, card id or "bp", scene, labels, caption, alt)
 #   unit key: the module name after "wk": "06" -> wk06.py, "01_05" -> wk01_05.py (page folder wk01-05)
-#   caption:  narrated by the read-along, so it says the idea in plain words (no "this picture shows")
+#   caption:  narrated by the read-along, so it says the idea in plain words (no "this picture shows").
+#             gen.py also sends it to Gemini as {idea}: the point the picture must teach.
+#   scene:    the physics is the subject; start with "No people." unless the story needs a person, and then keep them small
 STYLE = """Generate one image, wide 16:9 landscape.
-Style: modern anime illustration, like a still from a high-quality anime film: crisp clean line art, cel shading, soft glowing light, vivid but gentle colours, a light and airy background. Keep the physics accurate. Any person is a friendly young anime-style student.
-Clothing: everyone is dressed modestly. Women and girls wear long skirts or full-length trousers with long sleeves, everyday full-length home clothes, or a lab coat. No short skirts, no shorts, no sleeveless tops.
+Purpose: this picture teaches one physics idea to a university student. The idea: {idea}
+The picture must make that idea obvious at a glance, before anyone reads the caption. The physics is the subject: draw it large, in the centre, exactly as described (arrows, motion lines, before and after, side-by-side comparisons). Leave out anything that does not help the idea.
 Scene: {scene}
+People: draw only the people the scene names, small and secondary, never the focus. No extra people, no onlookers, no crowds unless named. Anyone shown wears loose full-length clothes: long sleeves, and full-length trousers or an ankle-length skirt.
+Style: clean modern anime illustration with crisp line art, cel shading and soft light; a simple, uncluttered background; physically accurate.
 Labels: write only these short labels in clean sans-serif English, spelled exactly: {labels}. No other text, no watermark."""
 
 JOBS = [

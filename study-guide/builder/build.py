@@ -102,7 +102,7 @@ def verify_week(wk):
 
     card_ids = {c["id"] for c in wk["cards"]}
     terms = []
-    for cid, items in wk.get("definitions") or []:          # Definitions section: grouped under a card's title
+    for cid, items in wk.get("definitions") or []:          # Definitions: one box per card, after its story
         if cid not in card_ids:
             errs.append(f"definitions: unknown card id {cid!r}")
         if not items:
@@ -111,6 +111,9 @@ def verify_week(wk):
             if not t.strip() or not m.strip():
                 errs.append(f"definitions: empty term or meaning in {cid!r}")
             terms.append(t.lower())
+    gids = [cid for cid, _ in wk.get("definitions") or []]
+    if len(gids) != len(set(gids)):
+        errs.append(f"definitions: a card has two groups: {sorted({g for g in gids if gids.count(g) > 1})}")
     if len(terms) != len(set(terms)):
         errs.append(f"definitions: term listed twice: {sorted({t for t in terms if terms.count(t) > 1})}")
 
@@ -298,6 +301,15 @@ def topic_html(c, wk, n):
 
     for idx, p in enumerate(c["story"]):
         out.append(p_(p))
+    # Definitions: this card's words, right before the points and formulas that use them (student, 30 Nov:
+    # "they should be part of each related section when needed", not one list at the top of the page)
+    defs = dict(wk.get("definitions") or []).get(cid)
+    if defs:
+        out.append(f'<div class="defs-box"><p class="defs-h say"{say("Definitions", "label", where=cid + " definitions")}>Definitions</p><dl class="defs">'
+                   + "".join(f'<div class="say"{say(esc(t) + ": " + md(m), "term", where=cid + " definitions")}><dt>{esc(t)}</dt><dd>{md(m)}</dd></div>'
+                             for t, m in defs)
+                   + "</dl></div>")
+
         if idx == 1 and c.get("img_mid"):
             out.append(fig_html(c["img_mid"]))
 
@@ -362,7 +374,6 @@ def topic_html(c, wk, n):
 
 def build_page(wk, katex_css):
     wlbl = wk.get("label") or f"Week {wk['num']}"
-    defs_toc = '<li><a href="#definitions"><strong>Start here:</strong> Definitions (every word this page uses)</a></li>' if wk.get("definitions") else ""
     toc_items = "".join(f'<li><a href="#{c["id"]}">{esc(c["title"])}</a></li>' for c in wk["cards"])
     tf_toc = '<li><a href="#true-false"><strong>End of chapter:</strong> True or false (check your understanding)</a></li>' if wk.get("tf") else ""
     toc = f"""
@@ -370,7 +381,6 @@ def build_page(wk, katex_css):
   <h3>In this {esc(wlbl)} summary</h3>
   <ol>
     <li><a href="#big-picture"><strong>Start here:</strong> The big picture</a></li>
-    {defs_toc}
     {toc_items}
     <li><a href="#cheatsheet"><strong>End of chapter:</strong> Cheat sheet (all concepts together)</a></li>
     {tf_toc}
@@ -398,22 +408,6 @@ def build_page(wk, katex_css):
 {bp_visual}
 <div class="bp-grid">{bp_parts}</div>
 <p>{md(bp['closing'])}</p>
-<hr>"""
-
-    # Definitions: the words the topics use, grouped under each topic's title (before Topic 1, so no word is used before it is defined)
-    defs_sec = ""
-    if wk.get("definitions"):
-        titles = {c["id"]: c["title"] for c in wk["cards"]}
-        groups = "".join(
-            f'<h3 class="say"{say(esc(titles[cid]), None, where="definitions h3")}>{esc(titles[cid])}</h3>\n<dl class="defs">'
-            + "".join(f'<div class="say"{say(esc(t) + ": " + md(m), "term", where="definitions")}><dt>{esc(t)}</dt><dd>{md(m)}</dd></div>'
-                      for t, m in items)
-            + "</dl>"
-            for cid, items in wk["definitions"])
-        defs_sec = f"""
-<h2 id="definitions" class="say"{say("Definitions", None, where="definitions h2")}>Definitions</h2>
-<p>Every word the topics below use, grouped by topic. Read them once now, and come back here whenever a word is unclear.</p>
-{groups}
 <hr>"""
 
     # each part sits in its own <section>: the read-along player names its chapters by section
@@ -502,7 +496,7 @@ def build_page(wk, katex_css):
             f'Then go topic by topic and try the short practice right under each topic. Finish with the <strong>Cheat Sheet</strong>, the <strong>Formula Drill</strong>, and the <strong>Full Practice</strong> at the bottom.'
         ),
         toc=toc,
-        body="".join(f"<section>{x}</section>" if x is not topics_html else x for x in (big_pic, defs_sec, topics_html, cheat_sec, tf_sec, drill_sec, full_sec) if x),
+        body="".join(f"<section>{x}</section>" if x is not topics_html else x for x in (big_pic, topics_html, cheat_sec, tf_sec, drill_sec, full_sec) if x),
         sheet=sheet_html,
         fs_title=f"{wlbl} · Formula Sheet",
     )
@@ -843,8 +837,11 @@ STYLE = r"""
   }
 
   /* ---- Table of contents ---- */
-  .defs { margin: 6px 0 26px; }
-  .defs > div { margin: 0 0 16px; }
+  .defs-box { border: 1px solid var(--line); border-left: 5px solid var(--accent-dark); background: var(--card); border-radius: 8px; padding: 14px 22px; margin: 26px 0; }
+  .defs-h { font-weight: 700; color: var(--accent-dark); margin: 0 0 8px; }
+  .defs { margin: 0; }
+  .defs > div { margin: 0 0 12px; }
+  .defs > div:last-child { margin-bottom: 0; }
   .defs dt { font-weight: 700; color: var(--accent-dark); }
   .defs dd { margin: 3px 0 0; }
   .toc {
